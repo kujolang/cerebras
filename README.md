@@ -18,8 +18,20 @@ export CEREBRAS_API_KEY=your-key
 
 ```kujo
 from cerebras import create_client, client_chat
+
 client := create_client({})
-result := client_chat(client, {"model":"gpt-oss-120b","messages":[{"role":"user","content":"Hello from Kujo!"}]})
+request := {
+    "model": "gpt-oss-120b",
+    "messages": [
+        {
+            "role": "user",
+            "content": "Hello from Kujo!"
+        }
+    ]
+}
+
+result := client_chat(client, request)
+
 print(result["data"]["choices"][0]["message"]["content"])
 ```
 
