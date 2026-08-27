@@ -1,6 +1,6 @@
 # Context
 
 - objective: Build and verify the Cerebras provider package through Contract v1, clean-room distribution, and immutable release evidence.
-- git_head: ad91e3f
+- git_head: d3efcf1
 - changed_files:
-  - .loop-engineering/loop.yml
+  - none
