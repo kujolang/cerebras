@@ -1,0 +1,1 @@
+Root exports are in `cerebras.kujo`; native Cerebras code is `src/cerebras.kujo`; the AI SDK driver is `src/provider.kujo`. Run `bash scripts/release_quality_gate.sh`. Preserve Cerebras reasoning/tool metadata, use immutable dependencies, and do not modify AI SDK core.
