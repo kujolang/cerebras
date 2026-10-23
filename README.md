@@ -10,10 +10,9 @@ High-throughput Cerebras inference for Kujo through its compatible API.
 
 ```bash
 kujo run /path/to/kennel/kennel.kujo \
-  --interpreter \
   -- add github:kujolang/cerebras@v0.1.1 \
   --alias cerebras
-kujo run /path/to/kennel/kennel.kujo --interpreter -- install
+kujo run /path/to/kennel/kennel.kujo -- install
 export CEREBRAS_API_KEY=your-key
 ```
 
