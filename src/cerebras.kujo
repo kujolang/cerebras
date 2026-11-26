@@ -1,27 +1,115 @@
-# Native Cerebras OpenAI-compatible chat client with Cerebras reasoning and tool controls.
-func get(o,k,f) { if type(o)=="dict" && has_key(o,k) { return o[k] }; return f }
-func trim_slash(v) { r:=trim(v); while ends_with(r,"/") { r:=substring(r,0,len(r)-1) }; return r }
-func redact(v,s) { if type(v)=="string" && type(s)=="string" && s!="" { return replace(v,s,"[REDACTED]") }; return v }
-func valid(v) { if type(v)!="string" || trim(v)=="" { return "Cerebras base URL must be non-empty." }; r:=trim_slash(v); p:=split(r,"/"); if len(p)<3 || contains(r,"@") || contains(r,"?") || contains(r,"#") || contains(r,"\r") || contains(r,"\n") { return "Cerebras base URL is unsafe." }; if starts_with(lower(r),"https://") { return "" }; return "Cerebras remote endpoints must use HTTPS." }
-func create_client_impl(config) { if type(config)!="dict" { config:={} }; base:=trim_slash(get(config,"base_url","https://api.cerebras.ai/v1")); key:=get(config,"api_key",null); if type(key)=="null" { key:=env("CEREBRAS_API_KEY") }; if type(key)!="string" { key:="" }; return {"base_url":base,"api_key":key,"timeout":get(config,"timeout",60.0),"transport":get(config,"transport",null),"validation_error":valid(base)} }
-func transport_for(c) { if type(get(c,"transport",null))=="function" { return c["transport"] }; return http_request }
-func call(c,path,payload,stream) {
-	if c["validation_error"]!="" { return {"ok":false,"message":c["validation_error"]} }
-	if c["api_key"]=="" { return {"ok":false,"message":"Cerebras API key is required."} }
-	h:={"Authorization":"Bearer "+c["api_key"],"Content-Type":"application/json"}
-	o:={"method":"POST","timeout":c["timeout"],"_headers":h}; if type(payload)=="dict" { o["_body"]:=to_json(payload) }; if stream { o["stream"]:=true }
-	t:=transport_for(c); result:=t(c["base_url"]+path,o)
-	match result {
-		case Err(e): { return {"ok":false,"message":redact(to_string(e),c["api_key"])} }
-		case Ok(r): {
-			s:=get(r,"_status",0); b:=get(r,"_body",""); d:=null; try { d:=parse_json(b) } except e { d:=null }
-			if s<200 || s>299 { return {"ok":false,"status_code":s,"message":redact(to_string(get(get(d,"error",{}),"message","Cerebras request failed")),c["api_key"]),"error_body":redact(b,c["api_key"])} }
-			return {"ok":true,"status_code":s,"data":d,"response":r}
-		}
-	}
+# Native Cerebras chat and model discovery.
+func get(value,key,fallback) {
+    if type(value) == "dict" && has_key(value,key) { return value[key] }
+    return fallback
 }
-export create_client:=create_client_impl
-export chat:=func(options) { return call(create_client_impl({}),"/chat/completions",options,false) }
-export client_chat:=func(c,options) { return call(c,"/chat/completions",options,false) }
-export client_models:=func(c) { t:=transport_for(c); return t(c["base_url"]+"/models",{"method":"GET","timeout":c["timeout"],"_headers":{"Authorization":"Bearer "+c["api_key"]}}) }
-export parse_stream:=func(chunks,body) { combined:=""; if type(chunks)=="array" { for c in chunks { combined:=combined+c } } else { combined:=body }; events:=[]; for block in split(combined,"\n\n") { for line in split(block,"\n") { if starts_with(line,"data:") { raw:=trim(substring(line,5,len(line))); if raw=="[DONE]" { continue }; d:=null; try { d:=parse_json(raw) } except e { return {"ok":false,"events":[]} }; events=push(events,d) } } }; return {"ok":true,"events":events} }
+
+func endpoint(value) {
+    if type(value) != "string" { return "" }
+    url := trim(value)
+    if regex_match(url,"[\\x00-\\x20\\x7f@?#\\\\]") { return "" }
+    if !regex_match(lower(url),"^https://(?:[a-z0-9][a-z0-9.-]*|\\[[0-9a-f:.]+\\])(?::[0-9]{1,5})?(?:/.*)?$") { return "" }
+    return regex_replace(url,"/+$","")
+}
+
+func redact(text,key) {
+    if type(text) == "string" && type(key) == "string" && key != "" { return replace(text,key,"[REDACTED]") }
+    return text
+}
+
+func create_client_impl(config) {
+    base := endpoint(get(config,"base_url","https://api.cerebras.ai/v1"))
+    problem := ""
+    if base == "" { problem = "Cerebras base URL must be HTTPS." }
+    key := get(config,"api_key",null)
+    if type(key) == "null" { key = env("CEREBRAS_API_KEY") }
+    if type(key) != "string" { key = "" }
+    return {"base_url":base,"api_key":key,"timeout":get(config,"timeout",60.0),"transport":get(config,"transport",null),"validation_error":problem}
+}
+
+func request(client,path,method,payload) {
+    base := endpoint(get(client,"base_url",""))
+    if base == "" { return Err("Cerebras base URL must be HTTPS.") }
+    key := get(client,"api_key","")
+    if type(key) != "string" || trim(key) == "" { return Err("Cerebras API key is required.") }
+    transport := get(client,"transport",null)
+    if type(transport) != "function" { transport = http_request }
+    headers := {"Authorization":"Bearer "+key,"Content-Type":"application/json"}
+    options := {"method":method,"timeout":get(client,"timeout",60.0),"redirects":"none","_headers":headers}
+    if type(payload) == "dict" { options["_body"] := to_json(payload) }
+    result := transport(base+path,options)
+    match result {
+        case Err(error): { return Err(redact(to_string(error),key)) }
+        case Ok(response): { return Ok(response) }
+    }
+}
+
+func client_chat_impl(client, options) {
+    if get(options,"stream",false) == true { return {"ok":false,"message":"Use AI SDK chat_completion_stream for streaming."} }
+    result := request(client,"/chat/completions","POST",options)
+    match result {
+        case Err(error): { return {"ok":false,"message":to_string(error)} }
+        case Ok(response): {
+            status := get(response,"_status",0)
+            if type(status) != "int" { return {"ok":false,"message":"Cerebras returned an invalid HTTP status."} }
+            body := get(response,"_body","")
+            data := null
+            try { data = parse_json(body) } except error { data = null }
+            if status < 200 || status > 299 {
+                key := get(client,"api_key","")
+                message := get(get(data,"error",{}),"message","Cerebras request failed.")
+                return {"ok":false,"status_code":status,"message":redact(to_string(message),key),"error_body":redact(body,key)}
+            }
+            if type(data) != "dict" { return {"ok":false,"status_code":status,"message":"Cerebras returned a malformed JSON response."} }
+            return {"ok":true,"status_code":status,"data":data,"response":response}
+        }
+    }
+}
+
+func client_models_impl(client) {
+    result := request(client,"/models","GET",null)
+    match result {
+        case Err(error): { return Err(error) }
+        case Ok(response): {
+            status := get(response,"_status",0)
+            if type(status) != "int" { return Err("Cerebras returned an invalid HTTP status.") }
+            if status >= 200 && status <= 299 { return Ok(response) }
+            result := {}
+            for field in keys(response) { result[field] := response[field] }
+            if has_key(result,"_body") == 1 { result["_body"] := redact(result["_body"],get(client,"api_key","")) }
+            return Ok(result)
+        }
+    }
+}
+
+func parse_stream_impl(chunks, body) {
+    failed := {"ok":false,"events":[]}
+    combined := body
+    if type(chunks) == "array" && len(chunks)>0 {
+        for chunk in chunks { if type(chunk) != "string" { return failed } }
+        combined = join(chunks,"")
+    }
+    if type(combined) != "string" { return failed }
+    combined = replace(replace(combined,"\r\n","\n"),"\r","\n")
+    events := []
+    for block in split(combined,"\n\n") {
+        data := []
+        for line in split(block,"\n") {
+            if starts_with(line,"data:") { data = push(data,substring(line,5,len(line))) }
+        }
+        text := trim(join(data,"\n"))
+        if text == "" || text == "[DONE]" { continue }
+        parsed := null
+        try { parsed = parse_json(text) } except error { return failed }
+        if type(parsed) != "dict" { return failed }
+        events = push(events,parsed)
+    }
+    return {"ok":true,"events":events}
+}
+
+export create_client := create_client_impl
+export chat := func(options) { return client_chat_impl(create_client_impl({}),options) }
+export client_chat := client_chat_impl
+export client_models := client_models_impl
+export parse_stream := parse_stream_impl
+export cerebras_endpoint := endpoint
