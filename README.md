@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![built with Kujo](https://img.shields.io/badge/built%20with-Kujo-white.svg)](https://github.com/kujolang/kujo)
 
-High-throughput Cerebras inference for Kujo through its compatible API.
+High-throughput Cerebras inference for Kujo through its compatible API. The verified minimum runtime is Kujo 1.5.0.
 
 ## Install
 
@@ -34,20 +34,25 @@ request := {
 
 result := client_chat(client, request)
 
-print(result["data"]["choices"][0]["message"]["content"])
+if result["ok"] {
+    print(result["data"]["choices"][0]["message"]["content"])
+} else {
+    eprint(result["message"])
+    exit(1)
+}
 ```
 
 ## Native API
 
-The native layer preserves Cerebras responses, model listing, tools, reasoning controls, streaming, inference metadata, and usage.
+The native client exposes JSON chat replies, model discovery, and a parser for Cerebras SSE event data. Use the AI SDK stream entry point for streamed requests.
 
 ## AI SDK integration
 
-`cerebras_provider({"model": "gpt-oss-120b"})` supplies normalized chat and streaming semantics through the compatible driver.
+`cerebras_provider({"model": "gpt-oss-120b"})` supplies normalized chat and streaming, including tool calls and token counts. The driver forwards `reasoning_effort`, `clear_thinking`, and related Cerebras options and keeps the returned reasoning metadata in raw events.
 
 ## Authentication and security
 
-Set `CEREBRAS_API_KEY`. Remote endpoints require HTTPS; credentials are redacted and protected headers cannot be overridden.
+Set `CEREBRAS_API_KEY`. Native endpoints require HTTPS, use their configured host, and disable redirects. Credential values are redacted from native errors.
 
 ## Testing and documentation
 
@@ -56,4 +61,4 @@ bash scripts/release_quality_gate.sh
 bash scripts/verify_installed_package.sh
 ```
 
-The default gate is deterministic and offline. See [docs/](docs/) for implementation and Contract v1 evidence.
+The release quality gate uses deterministic fixtures. Install the pinned Kennel dependency or set `AI_SDK_ROOT` before running it. See [docs/](docs/) for implementation and Contract v1 evidence.
