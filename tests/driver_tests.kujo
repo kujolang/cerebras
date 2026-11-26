@@ -1,3 +1,29 @@
-test_setup { from src.provider import cerebras_provider, cerebras_driver }
+test_setup { from src.provider import cerebras_provider, cerebras_driver; from src.ai_sdk import create_client, create_message, chat_completion_stream }
 test "compatible driver preserves Cerebras options" { p:=cerebras_provider({"model":"llama-test"}); d:=cerebras_driver(); e:=d["encode_chat"]({"provider":p,"credential":"secret","messages":[{"role":"user","content":"hi"}],"resolved_options":{"model":"llama-test","reasoning_effort":"high"}}); assert_equal(contains(e["url"],"chat/completions"),1); assert_equal(contains(e["body"],"llama-test"),1) }
 test "driver maps chat response and usage" { r:=cerebras_driver()["decode_chat"]({"fallback_model":"m","data":{"model":"m","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}}); assert_equal(r["output_text"],"ok"); assert_equal(r["usage"]["total_tokens"],6) }
+
+test "pinned SDK preserves native reasoning controls and tool chunks during chat streaming" {
+    provider := cerebras_provider({"model":"fixture-model"})
+    client := create_client(provider,"fixture-key")
+    transport := func(url, options) {
+        assert_equal(options["_headers"]["Authorization"],"Bearer fixture-key")
+        body := parse_json(options["_body"])
+        assert_equal(body["stream"],true)
+        assert_equal(body["reasoning_effort"],"high")
+        assert_equal(body["clear_thinking"],false)
+        assert_equal(body["max_completion_tokens"],64)
+        assert_equal(has_key(body,"max_tokens"),0)
+        return Ok({"_status":200,"_stream_chunks":[
+            "data: {\"id\":\"reply\",\"choices\":[{\"delta\":{\"reasoning\":\"fixture thought\",\"content\":\"A\",\"tool_calls\":[{\"index\":0,\"id\":\"tool1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4,\"total_tokens\":7}}\n\n",
+            "data: [DONE]\n\n"
+        ]})
+    }
+    result := chat_completion_stream(client,[create_message("user","hello")],{"transport":transport,"max_retries":0,"reasoning_effort":"high","clear_thinking":false,"max_completion_tokens":64},func(event){return null})
+    assert_true(result["ok"])
+    assert_equal(result["output_text"],"A")
+    assert_equal(result["finish_reason"],"tool_calls")
+    assert_equal(result["tool_calls"][0]["function"]["name"],"lookup")
+    assert_equal(result["usage"]["total_tokens"],7)
+    assert_equal(result["raw"]["stream_events"][0]["choices"][0]["delta"]["reasoning"],"fixture thought")
+}
