@@ -8,6 +8,8 @@ High-throughput Cerebras inference for Kujo through its compatible API. The veri
 
 ## Install
 
+The current package requires Kujo 1.6.0 or newer.
+
 ```bash
 kujo run /path/to/kennel/kennel.kujo \
   -- add github:kujolang/cerebras@v0.1.1 \

@@ -10,7 +10,7 @@ func provider_impl(config) {
     base := cerebras_endpoint(get(config,"base_url","https://api.cerebras.ai/v1"))
     problem := ""
     if base == "" { problem = "Cerebras base URL must be HTTPS." }
-    return {"name":"cerebras","base_url":base,"default_model":get(config,"model",""),"api_key_env":"CEREBRAS_API_KEY","capabilities":{"streaming":true,"tool_calls":true,"structured_output":true,"vision":true,"reasoning":true},"driver":driver(),"validation_error":problem}
+    return {"name":"cerebras","base_url":base,"default_model":get(config,"model",""),"api_key_env":"CEREBRAS_API_KEY", "package_provider": true,"capabilities":{"streaming":true,"tool_calls":true,"structured_output":true,"vision":true,"reasoning":true},"driver":driver(),"validation_error":problem}
 }
 
 func describe(provider) {
