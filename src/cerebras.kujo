@@ -4,6 +4,8 @@ func get(value,key,fallback) {
     return fallback
 }
 
+RESPONSE_LIMIT := 8388608
+
 func endpoint(value) {
     if type(value) != "string" { return "" }
     url := trim(value)
@@ -35,13 +37,23 @@ func request(client,path,method,payload) {
     transport := get(client,"transport",null)
     if type(transport) != "function" { transport = http_request }
     headers := {"Authorization":"Bearer "+key,"Content-Type":"application/json"}
-    options := {"method":method,"timeout":get(client,"timeout",60.0),"redirects":"none","_headers":headers}
+    timeout := get(client,"timeout",60.0)
+    if (type(timeout) != "int" && type(timeout) != "float") || timeout <= 0 || timeout - timeout != 0 {
+        return Err("Cerebras timeout must be a positive finite number.")
+    }
+    options := {"method":method,"timeout":timeout,"redirects":"none","max_response_bytes":RESPONSE_LIMIT,"_headers":headers}
     if type(payload) == "dict" { options["_body"] := to_json(payload) }
     result := transport(base+path,options)
     if type(result) != "result" { return Err("Cerebras transport must return a Result.") }
     match result {
         case Err(error): { return Err(redact(to_string(error),key)) }
-        case Ok(response): { return Ok(response) }
+        case Ok(response): {
+            raw := get(response,"_body","")
+            if type(raw) != "string" || byte_length(raw) > RESPONSE_LIMIT {
+                return Err("Cerebras returned an invalid or oversized response body.")
+            }
+            return Ok(response)
+        }
     }
 }
 
@@ -87,10 +99,15 @@ func parse_stream_impl(chunks, body) {
     failed := {"ok":false,"events":[]}
     combined := body
     if type(chunks) == "array" && len(chunks)>0 {
-        for chunk in chunks { if type(chunk) != "string" { return failed } }
+        size := 0
+        for chunk in chunks {
+            if type(chunk) != "string" { return failed }
+            size = size + byte_length(chunk)
+            if size > RESPONSE_LIMIT { return failed }
+        }
         combined = join(chunks,"")
     }
-    if type(combined) != "string" { return failed }
+    if type(combined) != "string" || byte_length(combined) > RESPONSE_LIMIT { return failed }
     if contains(combined,"\r") > 0 { combined = replace(replace(combined,"\r\n","\n"),"\r","\n") }
     events := []
     for block in split(combined,"\n\n") {
